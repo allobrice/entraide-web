@@ -23,7 +23,7 @@ describe('pages du socle', () => {
   it("affiche la fiche d'un objet et son propriétaire", async () => {
     renderAt('/items/i-perceuse')
     expect(await screen.findByRole('heading', { name: 'Perceuse-visseuse' })).toBeInTheDocument()
-    expect(screen.getByText(/Prêté par Alice/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Alice' })).toHaveAttribute('href', '/users/u-alice')
   })
 
   it('signale un objet introuvable', async () => {

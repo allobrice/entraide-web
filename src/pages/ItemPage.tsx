@@ -6,6 +6,7 @@ import { useAsync } from '../api/useAsync.ts'
 import { categoryLabels } from '../components/categoryLabels.ts'
 import { loanDatesError, MAX_LOAN_DAYS, todayUtc } from '../components/dates.ts'
 import { errorMessage } from '../components/errorMessage.ts'
+import { RatingSummary } from '../components/RatingSummary.tsx'
 
 export function ItemPage() {
   const api = useApi()
@@ -27,8 +28,10 @@ export function ItemPage() {
             <p>{categoryLabels[state.data.item.category]}</p>
             <p>{state.data.item.description}</p>
             <p>
-              Prêté par {state.data.owner.displayName} ({state.data.owner.neighborhood})
+              Prêté par <Link to={`/users/${state.data.owner.id}`}>{state.data.owner.displayName}</Link> (
+              {state.data.owner.neighborhood})
             </p>
+            <RatingSummary label="Note du prêteur" rating={state.data.ownerRating} />
           </article>
           {state.data.item.ownerId === state.data.me.id ? (
             <p>C'est votre objet : vous recevrez les demandes de prêt.</p>

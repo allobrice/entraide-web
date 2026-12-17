@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import { useApi } from '../api/ApiContext.tsx'
-import type { Loan } from '../api/types.ts'
+import type { Loan, Review, User } from '../api/types.ts'
 import { useAsync } from '../api/useAsync.ts'
-import { formatDate, todayUtc } from '../components/dates.ts'
+import { daysBetween, formatDate, todayUtc } from '../components/dates.ts'
 import { errorMessage } from '../components/errorMessage.ts'
 import { extensionStatusLabels, loanStatusLabels } from '../components/loanLabels.ts'
+import { OverdueBadge } from '../components/OverdueBadge.tsx'
 
 type Role = 'lender' | 'borrower'
 
@@ -29,10 +30,12 @@ export function LoanPage() {
             Prêt : <Link to={`/items/${state.data.item.id}`}>{state.data.item.title}</Link>
           </h1>
           <p>
-            Statut : <strong>{loanStatusLabels[state.data.loan.status]}</strong>
+            Statut : <strong>{loanStatusLabels[state.data.loan.status]}</strong>{' '}
+            <OverdueBadge loan={state.data.loan} />
           </p>
           <p>
-            Prêté par {state.data.lender.displayName} à {state.data.borrower.displayName}
+            Prêté par <Link to={`/users/${state.data.lender.id}`}>{state.data.lender.displayName}</Link> à{' '}
+            <Link to={`/users/${state.data.borrower.id}`}>{state.data.borrower.displayName}</Link>
           </p>
           <p>
             Du {formatDate(state.data.loan.startDate)} au {formatDate(state.data.loan.endDate)}
@@ -52,6 +55,12 @@ export function LoanPage() {
             role={state.data.me.id === state.data.loan.lenderId ? 'lender' : 'borrower'}
             onChange={() => setVersion((v) => v + 1)}
           />
+          {state.data.loan.status === 'returned' && (
+            <LoanReviewsSection
+              loan={state.data.loan}
+              other={state.data.me.id === state.data.loan.lenderId ? state.data.borrower : state.data.lender}
+            />
+          )}
         </article>
       )}
     </section>
@@ -143,5 +152,138 @@ function LoanActions({ loan, role, onChange }: { loan: Loan; role: Role; onChang
         ))}
       {error !== null && <p role="alert">{error}</p>}
     </div>
+  )
+}
+
+const REVIEW_DAYS = 14
+const MAX_COMMENT = 500
+const ratingLabels: Record<number, string> = {
+  5: '5 — Excellent',
+  4: '4 — Très bien',
+  3: '3 — Bien',
+  2: '2 — Moyen',
+  1: '1 — Mauvais',
+}
+
+/** Avis d'un prêt rendu : facultatifs, jamais bloquants. */
+function LoanReviewsSection({ loan, other }: { loan: Loan; other: User }) {
+  const api = useApi()
+  const [version, setVersion] = useState(0)
+  const state = useAsync(() => api.listLoanReviews(loan.id), [loan.id, version])
+  const open = loan.returnedAt !== null && daysBetween(loan.returnedAt.slice(0, 10), todayUtc()) <= REVIEW_DAYS
+
+  return (
+    <section aria-label="Avis">
+      <h2>Avis</h2>
+      {state.status === 'loading' && <p>Chargement des avis…</p>}
+      {state.status === 'error' && <p role="alert">Erreur : {state.error.message}</p>}
+      {state.status === 'success' && (
+        <>
+          {state.data.mine !== null ? (
+            <p>
+              Votre avis : <strong>{state.data.mine.rating}/5</strong>
+              {state.data.mine.comment !== null && <> · « {state.data.mine.comment} »</>}
+            </p>
+          ) : open ? (
+            <ReviewForm loanId={loan.id} other={other} onDone={() => setVersion((v) => v + 1)} />
+          ) : (
+            <p>Le délai de {REVIEW_DAYS} jours pour donner un avis est dépassé.</p>
+          )}
+          <OtherReview
+            review={state.data.reviews.find((review) => review.authorId === other.id) ?? null}
+            other={other}
+            open={open}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+function OtherReview({
+  review,
+  other,
+  open,
+}: {
+  review: Review | null
+  other: User
+  open: boolean
+}) {
+  if (review !== null)
+    return (
+      <p>
+        Avis de {other.displayName} : <strong>{review.rating}/5</strong>
+        {review.comment !== null && <> · « {review.comment} »</>}
+      </p>
+    )
+  if (!open) return <p>{other.displayName} n'a pas donné d'avis.</p>
+  return (
+    <p>
+      L'avis de {other.displayName} sera visible quand vous aurez tous les deux donné le vôtre, ou{' '}
+      {REVIEW_DAYS} jours après le retour.
+    </p>
+  )
+}
+
+function ReviewForm({ loanId, other, onDone }: { loanId: string; other: User; onDone: () => void }) {
+  const api = useApi()
+  const [rating, setRating] = useState('')
+  const [comment, setComment] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const value = Number(rating)
+    if (!Number.isInteger(value) || value < 1 || value > 5) {
+      setError('Choisissez une note de 1 à 5.')
+      return
+    }
+    const trimmed = comment.trim()
+    if (trimmed.length > MAX_COMMENT) {
+      setError(`Le commentaire ne doit pas dépasser ${MAX_COMMENT} caractères.`)
+      return
+    }
+    setError(null)
+    setPending(true)
+    try {
+      await api.createReview(loanId, trimmed === '' ? { rating: value } : { rating: value, comment: trimmed })
+      onDone()
+    } catch (caught) {
+      setError(errorMessage(caught))
+      setPending(false)
+    }
+  }
+
+  return (
+    <form aria-label="Donner un avis" onSubmit={(event) => void submit(event)} noValidate>
+      <p>Donnez votre avis sur {other.displayName} (facultatif).</p>
+      <label>
+        Note{' '}
+        <select value={rating} onChange={(event) => setRating(event.target.value)}>
+          <option value="">Choisir…</option>
+          {[5, 4, 3, 2, 1].map((n) => (
+            <option key={n} value={n}>
+              {ratingLabels[n]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Commentaire (facultatif){' '}
+        <textarea
+          maxLength={MAX_COMMENT}
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+        />
+      </label>
+      <small>
+        {comment.length}/{MAX_COMMENT}
+      </small>
+      {error !== null && <p role="alert">{error}</p>}
+      <button type="submit" disabled={pending}>
+        Publier mon avis
+      </button>
+    </form>
   )
 }

@@ -1,19 +1,10 @@
-import { render, screen } from '@testing-library/react'
-import { fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ApiProvider } from '../src/api/ApiContext.tsx'
-import { AppRoutes } from '../src/App.tsx'
 import { fakeApi } from './fakeApi.ts'
+import { renderApp } from './renderApp.tsx'
 
 function renderAt(path: string) {
-  return render(
-    <ApiProvider client={fakeApi()}>
-      <MemoryRouter initialEntries={[path]}>
-        <AppRoutes />
-      </MemoryRouter>
-    </ApiProvider>,
-  )
+  return renderApp(fakeApi(), path)
 }
 
 describe('pages du socle', () => {
@@ -32,7 +23,7 @@ describe('pages du socle', () => {
   it("affiche la fiche d'un objet et son propriétaire", async () => {
     renderAt('/items/i-perceuse')
     expect(await screen.findByRole('heading', { name: 'Perceuse-visseuse' })).toBeInTheDocument()
-    expect(screen.getByText(/Prêté par Alice/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Alice' })).toHaveAttribute('href', '/users/u-alice')
   })
 
   it('signale un objet introuvable', async () => {
